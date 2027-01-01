@@ -11,7 +11,7 @@
 | `levels.js` | 스테이지(`STAGES`)와 대결 지도(`ARENAS`). `sol`은 검증된 풀이 |
 | `ai.js` | AI 상대 |
 | `art.js` | 그림 |
-| `net.js` | 온라인 연결. Claude 안은 실시간 방, 밖은 PeerJS(WebRTC) |
+| `net.js` | 온라인 연결. Claude 안은 실시간 방, 밖은 PeerJS(WebRTC) + Metered 중계(rts01과 같은 무료 계정, 월 500MB 공유) |
 | `main.js` | 화면·입력·소리·진행. 방장이 명령 순서를 정하고 상대가 그대로 재생한다 |
 | `vendor/` | PeerJS 1.5.5 (MIT) |
 | `tools/test.js` | 모든 스테이지가 풀리는지, 협동이 둘 다 필요한지, AI 대전 확인 |
