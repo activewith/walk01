@@ -4,9 +4,13 @@ const $ = id => document.getElementById(id), S = Sim;
 const el = (tag, o = {}, ...kids) => { const e = Object.assign(document.createElement(tag), o); e.append(...kids); return e; };
 const btn = (t, f, c = '') => el('button', { textContent: t, className: c, onclick: f });
 const view = new Art.View($('cv')), ov = $('ov');
-const store = { get() { try { return JSON.parse(localStorage.getItem('walkcmd') || '{}'); } catch (e) { return {}; } }, set(p) { try { localStorage.setItem('walkcmd', JSON.stringify({ ...this.get(), ...p })); } catch (e) {} } };
+// 엑스 커맨더 안의 번외 미니게임으로 열렸으면 기록·놀이 횟수·놀이 시간을 본 게임에 맡긴다(rts01의 src/ui/app/walk.js). 따로 열면 null
+const Host = (() => { try { return parent !== window && parent.WalkHost || null; } catch (e) { return null; } })();
+const store = { get() { try { return JSON.parse((Host ? Host.get('walk') : localStorage.getItem('walkcmd')) || '{}') || {}; } catch (e) { return {}; } }, set(p) { try { const v = JSON.stringify({ ...this.get(), ...p }); if (Host) Host.set('walk', v); else localStorage.setItem('walkcmd', v); } catch (e) {} } };
+const gate = go => Host ? Host.start(go) : go(); // 판을 시작하기 전: 놀이 횟수·시간 확인
+if (Host) { window.WALK_LOW = Host.low; Host.live = () => !!(G && G.kind !== 'demo' && !G.s.over); let at = 0; for (const k of ['pointerdown', 'pointermove', 'keydown']) addEventListener(k, () => { const n = Date.now(); if (n - at > 1000) { at = n; Host.input(); } }, { capture: true, passive: true }); }
 let G = null; // 진행 중인 판 { kind, mode, map, s, me:[조작하는 선수], ... }
-let link = null, sel = [0, 0], lastP = 0, mute = !!store.get().mute, toastT = 0;
+let link = null, sel = [0, 0], lastP = 0, mute = !!(Host && Host.muted || store.get().mute), toastT = 0;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 // ── 소리 ──
@@ -31,8 +35,9 @@ function start(kind, mode, map, extra = {}) {
 }
 function demo() { let n = Math.floor(Math.random() * 3); start('demo', 'versus', n, { facs: [[0, 2], [1, 0], [2, 1]][n], ai: [AI.create('normal', 0), AI.create('normal', 1)] }); for (let i = 0; i < 500; i++) tick(); G.s.ev = []; }
 function brief(L) { toast(L.tip + (innerHeight > innerWidth && innerWidth < 600 ? ' (가로로 돌리면 더 크게 보입니다)' : ''), 6000, true); }
-const soloGame = i => start('solo', 'solo', i);
-function aiGame(map, lv) { start('ai', 'versus', map, { lv, ai: [null, AI.create(lv, 1)] }); }
+const soloGame = i => gate(() => start('solo', 'solo', i));
+function aiGame(map, lv) { gate(() => start('ai', 'versus', map, { lv, ai: [null, AI.create(lv, 1)] })); }
+const localGame = (mode, i) => gate(() => start('local', mode, i));
 
 function tick() {
   const s = G.s;
@@ -75,7 +80,7 @@ function push() {
       Object.assign(o, { t, n: a, c, k: G.req, h: [ht, link.hs.get(ht) || 0] });
     }
     link.L.send(o);
-  } else link.L.send({ r: 'g', b: beat, m: link.id, i: link.g ? link.g[0] : 0, a: G && G.kind === 'guest' ? G.log.length : 0, q: G && G.kind === 'guest' ? G.pend.slice(0, 20).map(x => x.q) : [] });
+  } else link.L.send({ r: 'g', b: beat, m: link.id, i: G && G.kind === 'guest' ? G.gid : 0, a: G && G.kind === 'guest' ? G.log.length : 0, q: G && G.kind === 'guest' ? G.pend.slice(0, 20).map(x => x.q) : [] });
 }
 function hostHear(from, d) {
   if (d.r === 'h') { link.clash = true; return; }
@@ -95,8 +100,8 @@ function guestHear(from, d) {
   if (d.p && d.p !== link.id) { if (!link.g) link.full = true; return; } if (!d.p) return; link.full = false;
   const g = d.g;
   if (!Array.isArray(g) || !isInt(g[0], 1, 2e9) || !okFac(g[3]) || !['coop', 'versus'].includes(g[1]) || !levelOf(g[1], g[2])) return;
-  if (!link.g || link.g[0] !== g[0]) { link.g = g.slice(0, 4); link.hs = new Map(); start('guest', g[1], g[2], { log: [], seq: 0, conf: 0, facs: g[3] }); push(); }
-  if (!G || G.kind !== 'guest' || !isInt(d.n, 0, 1e5) || !Array.isArray(d.c)) return;
+  if (!link.g || link.g[0] !== g[0]) { link.g = g.slice(0, 4); link.hs = new Map(); const k = link, id = g[0]; gate(() => { if (link === k && k.g[0] === id) { start('guest', g[1], g[2], { gid: id, log: [], seq: 0, conf: 0, facs: g[3] }); push(); } }); }
+  if (!G || G.kind !== 'guest' || G.gid !== g[0] || !isInt(d.n, 0, 1e5) || !Array.isArray(d.c)) return;
   if (d.n <= G.log.length) { for (let i = G.log.length - d.n; i < d.c.length; i++) { const c = d.c[i]; if (!Array.isArray(c) || c.length !== 5) return; G.log.push(c); } if (isInt(d.t, 0, 1e6)) G.conf = Math.max(G.conf, d.t); }
   if (isInt(d.k, 0, 1e6)) G.pend = G.pend.filter(x => x.q[0] > d.k || (x.done = x.done || performance.now() + 250) > performance.now());
   if (Array.isArray(d.h) && link.hs.has(d.h[0]) && d.h[1] && link.hs.get(d.h[0]) !== d.h[1] && !link.bad) { link.bad = true; toast('두 기기의 화면이 어긋났습니다. 양쪽 모두 새로고침해 주세요.', 9000); }
@@ -110,13 +115,14 @@ async function openRoom(host, code) {
 }
 function closeRoom() { if (link && link.L) link.L.close(); link = null; }
 setInterval(() => { if (link && link.L && performance.now() - lastPush > 400) push(); }, 200);
-function hostStart(mode, map) { link.g = [1 + Math.floor(Math.random() * 1e9), mode, map, facs]; link.ack = 0; link.ready = false; link.hs = new Map(); start('host', mode, map, { log: [], req: 0 }); push(); }
+function hostStart(mode, map) { const k = link; gate(() => { if (link && link === k) hostGo(mode, map); }); }
+function hostGo(mode, map) { link.g = [1 + Math.floor(Math.random() * 1e9), mode, map, facs]; link.ack = 0; link.ready = false; link.hs = new Map(); start('host', mode, map, { log: [], req: 0 }); push(); }
 
 // ── 반복 ──
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame); const dt = Math.min(200, now - last); last = now; if (!G) return;
-  const s = G.s; let al = 0, note = '';
+  const s = G.s, t0 = s.tick; let al = 0, note = '';
   if (G.kind === 'guest') {
     const behind = G.conf - s.tick;
     if (!s.over) { if (link && (link.gone || now - link.heard > 3000)) note = '방장과 연결이 끊겼습니다. 기다리는 중…'; G.acc += dt * .03 * (behind > 12 ? 2 : behind < 3 ? .8 : 1); let n = behind > 90 ? 80 : 0; while ((G.acc >= 1 || n-- > 0) && s.tick < G.conf && !s.over) { if (G.acc >= 1) G.acc--; tick(); } if (G.acc > 1) G.acc = 1; al = Math.min(1, G.acc); }
@@ -126,6 +132,7 @@ function frame(now) {
     if (G.kind === 'host' && now - lastPush > 60) push();
   }
   if (link && G.kind === 'guest' && now - lastPush > 120) push();
+  if (Host && s.tick > t0 && G.kind !== 'demo') Host.played(dt / 1000); // 실제로 진행한 시간만 놀이 시간으로
   if (note !== G.note) { G.note = note; if (note) toast(note, 1e9); else if (toastT) toast(''); }
   fx(); view.draw(s, al, now, [...G.pend, ...Object.values(ghosts)], G.L.bg); hud(s);
   if (s.over && !G.done) { G.done = true; if (G.kind === 'demo') setTimeout(() => { if (G && G.kind === 'demo') demo(); }, 1500); else { const g = G; setTimeout(() => { if (G === g) result(); }, 900); } }
@@ -184,7 +191,7 @@ $('bPause').onclick = () => { if (!G || $('bPause').hidden || G.s.over) return; 
 $('bFast').onclick = () => { if (!G || $('bFast').hidden) return; G.fast = G.fast > 1 ? 1 : 2; bar(); };
 $('bSnd').onclick = () => { mute = !mute; store.set({ mute }); bar(); };
 $('bMenu').onclick = () => { if (G && link) return show('방에서 나갈까요?', [el('p', { textContent: '나가면 짝꿍의 판도 멈춥니다.' })], [btn('계속하기', () => { ov.hidden = true; }, 'yel'), btn('나가기', home)]); home(); };
-function toast(t, ms = 1700, mir) { const o = $('toast'); clearTimeout(toastT); toastT = 0; if (t) { o.replaceChildren(...(mir ? [el('img', { src: 'img/mir.webp', alt: '기술병 미르' })] : []), el('span', { textContent: t })); o.classList.toggle('mir', !!mir); } o.classList.toggle('on', !!t); if (t) toastT = setTimeout(() => { o.classList.remove('on'); toastT = 0; }, Math.min(ms, 2e9)); }
+function toast(t, ms = 1700, mir) { const o = $('toast'); clearTimeout(toastT); toastT = 0; if (t) { o.replaceChildren(...(mir ? [el('img', { src: Art.src('mir'), alt: '기술병 미르' })] : []), el('span', { textContent: t })); o.classList.toggle('mir', !!mir); } o.classList.toggle('on', !!t); if (t) toastT = setTimeout(() => { o.classList.remove('on'); toastT = 0; }, Math.min(ms, 2e9)); }
 function layout() { const b = $('stage').getBoundingClientRect(), w = Math.min(b.width - 4, (b.height - 4) * S.W / S.H); if (w > 20) view.resize(w, w * S.H / S.W); }
 new ResizeObserver(layout).observe($('stage'));
 document.addEventListener('visibilitychange', () => { if (document.hidden && G && ['solo', 'ai', 'local'].includes(G.kind) && !G.hold && !G.s.over) { G.hold = 'pause'; bar(); } });
@@ -194,9 +201,9 @@ function show(title, body, buttons, cls = '') { ov.className = cls; ov.hidden = 
 const back = f => btn('뒤로', f);
 function home() {
   closeRoom(); if (!G || G.kind !== 'demo') demo(); toast(''); ov.hidden = false; ov.className = 'title'; $('app').style.visibility = '';
-  ov.replaceChildren(el('div', { className: 'home' }, el('h1', { textContent: '워크 커맨더' }), el('p', { textContent: '스스로 걷는 견습 지휘관들을 빛의 관문까지 이끄세요.' }),
-    el('div', { className: 'heroes', ariaHidden: 'true' }, ...[1, 0, 2].map(i => el('img', { src: `img/hero${i}.webp`, alt: '' }))),
-    el('div', { className: 'list' }, btn('혼자 하기', soloMenu, 'go'), btn('온라인 2인', onlineMenu, 'yel'), btn('한 기기에서 둘이', () => pickMenu('local')), btn('AI와 대결', aiMenu), btn('놀이 방법', help)), document.createElement('claude-share')));
+  ov.replaceChildren(el('div', { className: 'home' }, ...(Host ? [el('small', { className: 'extra', textContent: '엑스 커맨더 번외 미니게임' })] : []), el('h1', { textContent: '워크 커맨더' }), el('p', { textContent: '스스로 걷는 견습 지휘관들을 빛의 관문까지 이끄세요.' }),
+    el('div', { className: 'heroes', ariaHidden: 'true' }, ...[1, 0, 2].map(i => el('img', { src: Art.src('hero' + i), alt: '' }))),
+    el('div', { className: 'list' }, btn('혼자 하기', soloMenu, 'go'), btn('온라인 2인', onlineMenu, 'yel'), btn('한 기기에서 둘이', () => pickMenu('local')), btn('AI와 대결', aiMenu), btn('놀이 방법', help), ...(Host ? [btn('엑스 커맨더로 돌아가기', () => { closeRoom(); Host.close(); })] : [])), document.createElement('claude-share')));
 }
 const star = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.2L12 18l-6.3 3.5L7 14.3l-5.2-5 7.1-.9z" fill="${on ? '#ffc933' : '#0005'}" stroke="${on ? '#b97c0c' : '#fff6'}" stroke-width="1.4"/></svg>`;
 function mapList(list, f, sub) { return el('div', { className: 'maps' }, ...list.map(([i, L]) => { const b = btn('', () => f(i)); b.append(L.name, el('small', { textContent: sub(i, L) })); return b; })); }
@@ -204,19 +211,19 @@ const all = a => a.map((L, i) => [i, L]), coops = () => all(STAGES).filter(x => 
 function soloMenu() { const st = store.get().stars || {}; show('혼자 하기', [mapList(all(STAGES), soloGame, (i, L) => [...new Set(L.teams.map(k => S.FAC[k.f].name))].join('·') + (st[i] ? ', 별 ' + st[i] + '개' : ''))], [back(home)]); }
 function aiMenu() { let lv = store.get().ai || 'easy'; const seg = el('div', { className: 'seg' }); const dr = () => seg.replaceChildren(...[['easy', '쉬움'], ['normal', '보통'], ['hard', '어려움']].map(([k, t]) => { const b = btn(t, () => { lv = k; store.set({ ai: k }); dr(); }); b.setAttribute('aria-pressed', String(k === lv)); return b; })); dr(); show('AI와 대결', [seg, facPick('내 진영', 'AI 진영'), mapList(all(ARENAS), i => aiGame(i, lv), (i, L) => L.tip)], [back(home)]); }
 function facPick(a, b) { // 진영 고르기(대결)
-  const box = el('div', { className: 'facs' }), why = el('p'); const dr = () => { box.replaceChildren(...[a, b].map((t, n) => el('div', {}, el('span', { className: 'dot' + (n ? ' y' : '') }), t, ...S.FAC.map(F => { const c = btn('', () => { facs = facs.slice(); facs[n] = F.id; store.set({ facs }); why.textContent = F.name + ': ' + F.trait + '.'; dr(); }); c.append(el('img', { src: `img/hero${F.id}.webp`, alt: '' }), F.name); c.setAttribute('aria-pressed', String(facs[n] === F.id)); return c; })))); };
+  const box = el('div', { className: 'facs' }), why = el('p'); const dr = () => { box.replaceChildren(...[a, b].map((t, n) => el('div', {}, el('span', { className: 'dot' + (n ? ' y' : '') }), t, ...S.FAC.map(F => { const c = btn('', () => { facs = facs.slice(); facs[n] = F.id; store.set({ facs }); why.textContent = F.name + ': ' + F.trait + '.'; dr(); }); c.append(el('img', { src: Art.src('hero' + F.id), alt: '' }), F.name); c.setAttribute('aria-pressed', String(facs[n] === F.id)); return c; })))); };
   why.textContent = S.FAC[facs[0]].name + ': ' + S.FAC[facs[0]].trait + '.'; dr(); return el('div', {}, box, why);
 }
 function pickMenu(kind) { // 한 기기 2인, 또는 방장의 지도 고르기
   let mode = (G && G.kind !== 'demo' && G.mode !== 'solo' && G.mode) || 'coop'; const body = el('div');
-  const go = i => kind === 'host' ? hostStart(mode, i) : start('local', mode, i);
+  const go = i => kind === 'host' ? hostStart(mode, i) : localGame(mode, i);
   const dr = () => { const seg = el('div', { className: 'seg' }, ...[['coop', '협동'], ['versus', '대결']].map(([k, t]) => { const b = btn(t, () => { mode = k; dr(); }); b.setAttribute('aria-pressed', String(k === mode)); return b; }));
     body.replaceChildren(seg, el('p', { textContent: mode === 'coop' ? '도구를 나눠 가집니다. 빨강은 강철 발판·도약대·완충 매트·빛 탑, 노랑은 드릴·신호·증기 분출구.' : '내 대원이 내 관문에 오면 1점, 상대 대원을 끌어오면 2점. 설치물은 20초 뒤 사라집니다.' }), ...(mode === 'versus' ? [facPick('빨강', '노랑')] : []), mapList(mode === 'coop' ? coops() : all(ARENAS), go, (i, L) => L.tip)); };
   dr(); show(kind === 'host' ? '무엇을 할까요?' : '한 기기에서 둘이', [body], [back(home)]);
 }
 function help() {
   const t = ['빈 곳에 놓는 발판. 한 칸 계단도 됩니다.', '앞으로 네 칸 뛰어넘습니다.', '높은 곳에서 떨어져도 안전합니다.', '바위와 광석을 뚫고 설치물을 치웁니다.', '왼쪽으로 돌려세웁니다.', '오른쪽으로 돌려세웁니다.', '일곱 칸까지 띄워 올립니다.', '둘레 네 칸의 잿빛을 맑은 샘으로 바꿉니다.'];
-  show('놀이 방법', [el('p', { textContent: '대원은 스스로 걷고, 벽을 만나면 돌아섭니다. 도구를 고른 뒤 화면을 누르거나, 도구를 끌어다 놓으세요. 도구마다 광석이 듭니다.' }), el('div', { className: 'how' }, ...S.TOOLS.map(k => el('div', {}, Art.icon(k.id, 40), el('span', { textContent: `${k.name} (${k.cost}) — ${t[k.id]}` })))), ...S.FAC.map(F => el('p', { className: 'fac' }, el('img', { src: `img/hero${F.id}.webp`, alt: '' }), `${F.name} ${F.hero}: ${F.trait}.`)), el('p', { textContent: '깊은 물과 어두운 잿빛에 빠지거나 여섯 칸 이상 떨어지면 탈락합니다. 얕은 물과 잿빛 위에는 설치할 수 없습니다. 한 기기에서 둘이 동시에 놓을 때는 각자 도구를 끌어다 놓으세요.' })], [back(home)]);
+  show('놀이 방법', [el('p', { textContent: '대원은 스스로 걷고, 벽을 만나면 돌아섭니다. 도구를 고른 뒤 화면을 누르거나, 도구를 끌어다 놓으세요. 도구마다 광석이 듭니다.' }), el('div', { className: 'how' }, ...S.TOOLS.map(k => el('div', {}, Art.icon(k.id, 40), el('span', { textContent: `${k.name} (${k.cost}) — ${t[k.id]}` })))), ...S.FAC.map(F => el('p', { className: 'fac' }, el('img', { src: Art.src('hero' + F.id), alt: '' }), `${F.name} ${F.hero}: ${F.trait}.`)), el('p', { textContent: '깊은 물과 어두운 잿빛에 빠지거나 여섯 칸 이상 떨어지면 탈락합니다. 얕은 물과 잿빛 위에는 설치할 수 없습니다. 한 기기에서 둘이 동시에 놓을 때는 각자 도구를 끌어다 놓으세요.' })], [back(home)]);
 }
 function onlineMenu() {
   const inp = el('input', { inputMode: 'numeric', maxLength: 4, ariaLabel: '방 번호 네 자리', placeholder: '0000', autocomplete: 'off' }), msg = el('p', { role: 'alert' });
@@ -248,12 +255,13 @@ function result() {
   }
   won ? snd.win() : snd.lose();
   const list = mode === 'versus' ? all(ARENAS) : mode === 'coop' ? coops() : all(STAGES), nx = list[list.findIndex(x => x[0] === map) + 1];
-  const run = { solo: soloGame, ai: i => aiGame(i, G.lv), local: i => start('local', mode, i), host: i => hostStart(mode, i) }[kind];
+  const run = { solo: soloGame, ai: i => aiGame(i, G.lv), local: i => localGame(mode, i), host: i => hostStart(mode, i) }[kind];
   const b = kind === 'guest' ? [btn('나가기', home)] : [btn('다시', () => run(map), won ? '' : 'go')];
   if (run && nx && won) b.push(btn('다음: ' + nx[1].name, () => run(nx[0]), 'go'));
   if (kind === 'guest') body.push(el('p', { textContent: '방장이 다음 놀이를 고르는 중…' })); else b.push(btn('목록', () => ({ solo: soloMenu, ai: aiMenu, local: () => pickMenu('local'), host: () => pickMenu('host') }[kind])()));
   show(title, body, b);
 }
+addEventListener('pagehide', closeRoom);
 window.__game = () => ({ G, link }); // 점검용
 home(); requestAnimationFrame(frame);
 }

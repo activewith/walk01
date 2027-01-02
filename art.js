@@ -9,8 +9,9 @@ function fs(g, f, s, lw) { if (f) { g.fillStyle = f; g.fill(); } if (s) { g.stro
 const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - t) + parseInt(b.substr(i, 2), 16) * t).toString(16).padStart(2, '0')).join('');
 
 const IMG = {}; let imgN = 0; // 엑스커맨더의 견습 지휘관·배경 그림
+const src = n => (root.WALK_ART && root.WALK_ART[n]) || 'img/' + n + '.webp'; // 엑스 커맨더 안에서는 그쪽 그림(art/sp)을 함께 쓴다
 const names = ['run0', 'run1', 'run2', 'mine', 'canyon', 'fortress', 'mir'];
-const ready = Promise.all(names.map(n => new Promise(ok => { const i = new Image(); i.onload = () => { IMG[n] = i; imgN++; ok(); }; i.onerror = () => ok(); i.src = 'img/' + n + '.webp'; })));
+const ready = Promise.all(names.map(n => new Promise(ok => { const i = new Image(); i.onload = () => { IMG[n] = i; imgN++; ok(); }; i.onerror = () => ok(); i.src = src(n); })));
 const TH = {
   mine: { r: ['#8a6238', '#7d5730', '#956b40'], e: '#3a2413', top: '#c99a5c', s: '#5d3f22', sky: '#2a1a10', veil: 'rgba(20,11,4,.42)', w: ['#2c8fa8', '#135066'] },
   canyon: { r: ['#b9603a', '#a95431', '#c66c43'], e: '#55230f', top: '#eaa169', s: '#7d3a1e', sky: '#8a4530', veil: 'rgba(54,18,14,.30)', w: ['#33b3ab', '#14706f'] },
@@ -72,7 +73,7 @@ function View(canvas) {
   const SZ = [[50, 1], [50, 1], [41, 2]]; // 그리는 키, 발밑 여백
   const spriteSheet = () => { spr = [0, 1, 2].map(f => { const im = IMG['run' + f]; if (!im) return null; const fw = im.width / 4, h = SZ[f][0], w = fw / im.height * h; return { w, h, fr: [0, 1, 2, 3].map(i => [1, -1].map(dir => { const c = mk(w * scale, h * scale), q = c.getContext('2d'); q.imageSmoothingQuality = 'high'; if (dir < 0) { q.translate(c.width, 0); q.scale(-1, 1); } q.drawImage(im, i * fw, 0, fw, im.height, 0, 0, c.width, c.height); return c; })) }; }); };
   ready.then(() => { if (spr) spriteSheet(); bg = layer = null; });
-  this.resize = (w, h) => { const d = Math.min(2, window.devicePixelRatio || 1); w = Math.round(w); h = Math.round(h); const nw = Math.round(w * d), nh = Math.round(h * d); canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; if (canvas.width === nw && canvas.height === nh && spr) return; canvas.width = nw; canvas.height = nh; scale = nw / VW; bg = layer = null; spriteSheet(); };
+  this.resize = (w, h) => { const d = Math.min(root.WALK_LOW ? 1 : 2, window.devicePixelRatio || 1); w = Math.round(w); h = Math.round(h); const nw = Math.round(w * d), nh = Math.round(h * d); canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; if (canvas.width === nw && canvas.height === nh && spr) return; canvas.width = nw; canvas.height = nh; scale = nw / VW; bg = layer = null; spriteSheet(); };
   this.cell = (cx, cy) => { const b = canvas.getBoundingClientRect(); return [Math.floor((cx - b.left) / b.width * W), Math.floor((cy - b.top) / b.height * H)]; };
   this.reset = () => { layer = null; parts = []; texts = []; };
   this.burst = (x, y, col, n) => { for (let i = 0; i < n; i++) { const a = Math.random() * 6.3, v = 1 + Math.random() * 3; parts.push({ x: x * U + 20, y: y * U + 20, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, l: 30, c: col, r: 2 + Math.random() * 3 }); } if (parts.length > 160) parts.splice(0, parts.length - 160); };
@@ -121,5 +122,5 @@ function View(canvas) {
     g.textAlign = 'center'; g.font = '26px "Do Hyeon", sans-serif'; for (const t of texts) { t.y -= .8; t.l--; g.globalAlpha = Math.min(1, t.l / 20); g.lineWidth = 5; g.strokeStyle = INK; g.strokeText(t.s, t.x, t.y); g.fillStyle = t.c; g.fillText(t.s, t.x, t.y); } texts = texts.filter(t => t.l > 0); g.globalAlpha = 1;
   };
 }
-root.Art = { View, icon, TEAM, IMG, ready };
+root.Art = { View, icon, TEAM, IMG, ready, src };
 })(window);
